@@ -216,4 +216,15 @@ struct CalgaryVaultGuide {
     static CalgaryVaultGuide interlocking_bevel_blocks();
 };
 
+// ═══════════════════════════════════════════════════════════════════════════
+// VaultSurfacesGuide
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The inputs of the plain vault surfaces in mm: every vault over the same square bay, side by side in a grid.
+struct VaultSurfacesGuide {
+    double span = 6000.0; // Side of the square bay, the diameter of the dome.
+    double pointed_radius = 6000.0; // Radius of the two arcs of the pointed cross vault, the span for an equilateral arch.
+    double gap = 1800.0; // Between two neighbouring bays in the grid.
+};
+
 }
