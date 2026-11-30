@@ -55,6 +55,7 @@ add_library(template_vault STATIC
     src/templates/vault/surface_division.cpp
     src/templates/vault/surface_vault.cpp
     src/templates/vault/vault.cpp
+    src/templates/vault/vault_surfaces.cpp
     src/templates/vault/wall.cpp
 )
 target_include_directories(template_vault PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -79,6 +80,7 @@ set(TEMPLATE_VAULT_EXAMPLES
     templates_vault_10_surface_subdivisions
     templates_vault_11_shifted_facets
     templates_vault_13_calgary_dual_shell
+    templates_vault_14_vault_surfaces
     templates_vault_1_arch
     templates_vault_2_barrel
     templates_vault_4_dome
@@ -96,7 +98,7 @@ endforeach()
 # Tests
 # ═══════════════════════════════════════════════════════════════════════════
 # Each throws with what it measured when a check fails; ctest runs them, from this repository's root.
-foreach(test IN ITEMS vault_assembly)
+foreach(test IN ITEMS vault_assembly vault_surfaces)
     ADD_EXE(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE template_vault)
     add_test(NAME ${test} COMMAND $<TARGET_FILE:${test}> WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
