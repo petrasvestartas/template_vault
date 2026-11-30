@@ -32,7 +32,7 @@ int main() {
     check(std::abs(barrel_crown[2] - half) < tolerance, fmt::format("barrel: crown at {:.1f} mm, not {:.1f}", barrel_crown[2], half));
 
     // groin: the web on +x on the barrel along x, its groin on the diagonal x = |y|
-    const std::array<NurbsSurface, 4>& groin = vaults.groin();
+    const std::array<NurbsSurface, 8>& groin = vaults.groin();
     const double groin_off = worst(groin[0], [&](const Point& p) { return std::hypot(p[1], p[2]) - half; });
     check(groin_off < tolerance, fmt::format("groin: {:.2e} mm off its barrel", groin_off));
     const Point groin_edge = groin[0].point_at(0.0, 0.5);
@@ -43,7 +43,7 @@ int main() {
     const Point cross_apex = vaults.cross()[0].point_at(1.0, 1.0);
     check(std::abs(cross_apex[2] - apex) < tolerance, fmt::format("cross: apex at {:.1f} mm, not {:.1f}", cross_apex[2], apex));
     const double centre = half - vaults.guide.pointed_radius;
-    const double cross_off = worst(vaults.cross()[0], [&](const Point& p) { return std::hypot(std::abs(p[1]) - centre, p[2]) - vaults.guide.pointed_radius; });
+    const double cross_off = worst(vaults.cross()[1], [&](const Point& p) { return std::hypot(std::abs(p[1]) - centre, p[2]) - vaults.guide.pointed_radius; });
     check(cross_off < tolerance, fmt::format("cross: {:.2e} mm off its pointed barrel", cross_off));
 
     // cloister: the web on +x on the barrel along y, rising from its wall to the crown

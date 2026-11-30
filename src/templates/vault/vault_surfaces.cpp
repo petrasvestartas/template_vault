@@ -104,18 +104,27 @@ std::array<NurbsSurface, 4> to_quarters(const NurbsSurface& surface) {
     return quarters;
 }
 
-/// The four webs of two crossing barrels of the section across y: the web on +x ruled from the diagonals x = |y| to
-/// its wall x = half, turned a quarter turn about z for each next side.
-std::array<NurbsSurface, 4> to_groined(const ArcSection& section, double half) {
+/// The eight half webs of two crossing barrels of the section across y: the web on +x ruled from the diagonals x = |y| to its
+/// wall x = half, split at the crown into the half from the right springing and the half from the left, so no patch bends
+/// over the crease a pointed crown makes; then the next side's two, turned a quarter turn about z.
+std::array<NurbsSurface, 8> to_groined(const ArcSection& section, double half) {
 
-    std::vector<Point> diagonal;
-    std::vector<Point> wall;
-    for (const Point& point : section.points) {
-        diagonal.push_back(Point(std::abs(point[0]), point[0], point[2]));
-        wall.push_back(Point(half, point[0], point[2]));
+    std::array<NurbsSurface, 8> webs;
+    for (size_t h = 0; h < 2; h++) {
+        std::vector<Point> diagonal;
+        std::vector<Point> wall;
+        std::vector<double> weights;
+        for (size_t i = 2 * h; i <= 2 * h + 2; i++) {
+            const Point& point = section.points[i];
+            diagonal.push_back(Point(std::abs(point[0]), point[0], point[2]));
+            wall.push_back(Point(half, point[0], point[2]));
+            weights.push_back(section.weights[i]);
+        }
+        const std::array<NurbsSurface, 4> sides = to_quarters(to_ruled(diagonal, wall, weights));
+        for (size_t k = 0; k < 4; k++)
+            webs[2 * k + h] = sides[k];
     }
-
-    return to_quarters(to_ruled(diagonal, wall, section.weights));
+    return webs;
 }
 
 }
@@ -132,12 +141,12 @@ VaultSurfaces::VaultSurfaces(const VaultSurfacesGuide& guide, const std::string&
     add_surfaces({barrel}, "barrel", 0);
 
     // groin: two semicircular barrels crossing, a web per side between the diagonals
-    const std::array<NurbsSurface, 4> groin = compute_groin();
+    const std::array<NurbsSurface, 8> groin = compute_groin();
     _groin = groin;
     add_surfaces({groin.begin(), groin.end()}, "groin", 1);
 
     // cross: two pointed barrels crossing, a web per side between the diagonals
-    const std::array<NurbsSurface, 4> cross = compute_cross();
+    const std::array<NurbsSurface, 8> cross = compute_cross();
     _cross = cross;
     add_surfaces({cross.begin(), cross.end()}, "cross", 2);
 
@@ -171,11 +180,11 @@ const NurbsSurface& VaultSurfaces::barrel() const {
     return _barrel;
 }
 
-const std::array<NurbsSurface, 4>& VaultSurfaces::groin() const {
+const std::array<NurbsSurface, 8>& VaultSurfaces::groin() const {
     return _groin;
 }
 
-const std::array<NurbsSurface, 4>& VaultSurfaces::cross() const {
+const std::array<NurbsSurface, 8>& VaultSurfaces::cross() const {
     return _cross;
 }
 
@@ -212,13 +221,13 @@ NurbsSurface VaultSurfaces::compute_barrel() const {
     return to_ruled(front, back, section.weights);
 }
 
-std::array<NurbsSurface, 4> VaultSurfaces::compute_groin() const {
+std::array<NurbsSurface, 8> VaultSurfaces::compute_groin() const {
 
     const double half = 0.5 * guide.span;
     return to_groined(to_pointed(half, half), half);
 }
 
-std::array<NurbsSurface, 4> VaultSurfaces::compute_cross() const {
+std::array<NurbsSurface, 8> VaultSurfaces::compute_cross() const {
 
     const double half = 0.5 * guide.span;
     return to_groined(to_pointed(half, guide.pointed_radius), half);
@@ -241,8 +250,16 @@ std::array<NurbsSurface, 4> VaultSurfaces::compute_cloister() const {
 
 std::array<NurbsSurface, 4> VaultSurfaces::compute_dome() const {
 
+    // a leaf: the quarter circle revolved a quarter turn about the horizontal x axis, from +y up to +z, its pole on the
+    // springing at x = half: the quarter about z turned a third of a turn about (1, 1, 1), x to y, y to z, z to x
     const double half = 0.5 * guide.span;
-    return to_quarters(to_revolved(to_rise(half, half), Point(0.0, 0.0, 0.0)));
+    const NurbsSurface leaf = to_revolved(to_rise(half, half), Point(0.0, 0.0, 0.0)).transformed(
+        Xform::rotation(Vector(1.0, 1.0, 1.0), 120.0, true)
+    );
+
+    // the other three: the leaf turned on over the crown to -y, and both turned half a turn about z to -x
+    const NurbsSurface over = leaf.transformed(Xform::rotation_x(90.0, true));
+    return {leaf, over, leaf.transformed(Xform::rotation_z(180.0, true)), over.transformed(Xform::rotation_z(180.0, true))};
 }
 
 std::array<NurbsSurface, 4> VaultSurfaces::compute_fan() const {

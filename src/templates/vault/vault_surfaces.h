@@ -22,16 +22,18 @@ public:
     /// The semicircular barrel along y, over the bay centred at the origin.
     const NurbsSurface& barrel() const;
 
-    /// The four webs of the groin vault, two semicircular barrels crossing, one web per side from +x anticlockwise.
-    const std::array<NurbsSurface, 4>& groin() const;
+    /// The eight half webs of the groin vault, two semicircular barrels crossing, two per side from +x anticlockwise.
+    const std::array<NurbsSurface, 8>& groin() const;
 
-    /// The four webs of the cross vault, two pointed barrels crossing, one web per side from +x anticlockwise.
-    const std::array<NurbsSurface, 4>& cross() const;
+    /// The eight half webs of the cross vault, two pointed barrels crossing, two per side from +x anticlockwise, split at the
+    /// pointed crown.
+    const std::array<NurbsSurface, 8>& cross() const;
 
     /// The four webs of the cloister vault, each rising from its wall to the crown, from +x anticlockwise.
     const std::array<NurbsSurface, 4>& cloister() const;
 
-    /// The four quarters of the hemispherical dome on the circle inscribed in the bay, from +x anticlockwise.
+    /// The four leaves of the hemispherical dome on the circle inscribed in the bay, each revolved a quarter turn about the
+    /// x axis, so their poles lie on the springing and the crown is a smooth point where four leaves meet.
     const std::array<NurbsSurface, 4>& dome() const;
 
     /// The four conoids of the fan vault, one revolved about each corner, from (-x, -y) anticlockwise.
@@ -42,8 +44,8 @@ public:
 
 private:
     NurbsSurface _barrel;
-    std::array<NurbsSurface, 4> _groin;
-    std::array<NurbsSurface, 4> _cross;
+    std::array<NurbsSurface, 8> _groin;
+    std::array<NurbsSurface, 8> _cross;
     std::array<NurbsSurface, 4> _cloister;
     std::array<NurbsSurface, 4> _dome;
     std::array<NurbsSurface, 4> _fan;
@@ -52,16 +54,16 @@ private:
     /// The semicircle across x swept along y from wall to wall.
     NurbsSurface compute_barrel() const;
 
-    /// The semicircular section across each side, ruled from its wall to the diagonals.
-    std::array<NurbsSurface, 4> compute_groin() const;
+    /// The semicircular section across each side, ruled from its wall to the diagonals, each half its own patch.
+    std::array<NurbsSurface, 8> compute_groin() const;
 
-    /// The pointed section of guide.pointed_radius across each side, ruled from its wall to the diagonals.
-    std::array<NurbsSurface, 4> compute_cross() const;
+    /// The pointed section of guide.pointed_radius across each side, ruled from its wall to the diagonals, each half its own patch.
+    std::array<NurbsSurface, 8> compute_cross() const;
 
     /// The quarter circle from each wall to the crown, ruled between the diagonals.
     std::array<NurbsSurface, 4> compute_cloister() const;
 
-    /// The quarter circle from the springing to the crown revolved a quarter turn per quadrant.
+    /// The quarter circle revolved a quarter turn about the x axis per leaf, the poles on the springing.
     std::array<NurbsSurface, 4> compute_dome() const;
 
     /// The quarter circle rising from each corner to the crown height revolved a quarter turn towards the bay.
