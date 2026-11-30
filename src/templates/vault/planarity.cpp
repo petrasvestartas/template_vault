@@ -183,6 +183,7 @@ double largest_height(const std::vector<Fit>& fits) {
 
 const int NEWTON_STEPS = 80;
 const int GRADIENT_STEPS = 600;
+const int COLLAPSE_PASSES = 8;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Extrusion & Projection Helpers
@@ -738,6 +739,154 @@ std::vector<Point> planarized_impl(
     return moved;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Offsets & Turned Walls
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Every vertex's intrados then extrados corner, half the thickness and half the tangential shift either side, the side quads planarized.
+std::vector<Point> compute_offsets(
+    const std::vector<Point>& vertices,
+    const std::vector<Vector>& normals,
+    const std::vector<std::vector<size_t>>& faces,
+    double thickness,
+    bool planar_sides,
+    const Vector& facet_shift
+) {
+
+    const size_t v_cnt = vertices.size();
+    std::vector<Point> offset_pts(2 * v_cnt);
+    for (size_t i = 0; i < v_cnt; i++) {
+        const Vector tangent_shift = facet_shift - normals[i] * facet_shift.dot(normals[i]);
+        offset_pts[i] = vertices[i] - normals[i] * (0.5 * thickness) - tangent_shift * 0.5;
+        offset_pts[v_cnt + i] =
+            vertices[i] + normals[i] * (0.5 * thickness) + tangent_shift * 0.5;
+    }
+
+    // Collect every undirected mesh edge as a 4-vertex side quad between intrados and extrados.
+    std::set<std::pair<size_t, size_t>> seen_edges;
+    std::vector<std::vector<size_t>> side_quads;
+    for (const std::vector<size_t>& loop : faces) {
+        for (size_t k = 0; k < loop.size(); k++) {
+            const size_t a = loop[k];
+            const size_t b = loop[(k + 1) % loop.size()];
+            const std::pair<size_t, size_t> edge = a < b ? std::make_pair(a, b) : std::make_pair(b, a);
+            if (seen_edges.insert(edge).second)
+                side_quads.push_back({edge.first, edge.second, v_cnt + edge.second, v_cnt + edge.first});
+        }
+    }
+
+    if (planar_sides && !side_quads.empty()) {
+        std::vector<Vector> sheet_normals(2 * v_cnt);
+        for (size_t i = 0; i < v_cnt; i++) {
+            sheet_normals[i] = normals[i];
+            sheet_normals[v_cnt + i] = normals[i];
+        }
+        offset_pts = planarized_impl(offset_pts, side_quads, 1e-8, {}, sheet_normals);
+    }
+
+    return offset_pts;
+}
+
+/// The mesh edges whose wall is turned over: its intrados or extrados side runs against the edge.
+std::vector<std::pair<size_t, size_t>> turned_edges(
+    const std::vector<Point>& vertices,
+    const std::vector<std::vector<size_t>>& faces,
+    const std::vector<Point>& offset_pts
+) {
+
+    const size_t v_cnt = vertices.size();
+    std::set<std::pair<size_t, size_t>> turned;
+    for (const std::vector<size_t>& loop : faces)
+        for (size_t k = 0; k < loop.size(); k++) {
+            const size_t a = loop[k];
+            const size_t b = loop[(k + 1) % loop.size()];
+            const Vector edge = vertices[b] - vertices[a];
+            const Vector intrados = offset_pts[b] - offset_pts[a];
+            const Vector extrados = offset_pts[v_cnt + b] - offset_pts[v_cnt + a];
+            if (intrados.dot(edge) <= 0.0 || extrados.dot(edge) <= 0.0)
+                turned.insert(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
+        }
+
+    return std::vector<std::pair<size_t, size_t>>(turned.begin(), turned.end());
+}
+
+/// How far the outline turns at each boundary vertex, zero inside and where it runs straight on.
+std::vector<double> boundary_turns(
+    const std::vector<Point>& vertices,
+    const std::vector<std::vector<size_t>>& faces
+) {
+
+    std::map<std::pair<size_t, size_t>, int> uses;
+    for (const std::vector<size_t>& loop : faces)
+        for (size_t k = 0; k < loop.size(); k++) {
+            const size_t a = loop[k];
+            const size_t b = loop[(k + 1) % loop.size()];
+            uses[a < b ? std::make_pair(a, b) : std::make_pair(b, a)]++;
+        }
+
+    std::vector<std::vector<size_t>> beside(vertices.size());
+    for (const std::pair<const std::pair<size_t, size_t>, int>& use : uses)
+        if (use.second == 1) {
+            beside[use.first.first].push_back(use.first.second);
+            beside[use.first.second].push_back(use.first.first);
+        }
+
+    std::vector<double> turns(vertices.size(), 0.0);
+    for (size_t v = 0; v < vertices.size(); v++) {
+        if (beside[v].size() != 2)
+            continue;
+        const Vector in = (vertices[v] - vertices[beside[v][0]]).normalized();
+        const Vector on = (vertices[beside[v][1]] - vertices[v]).normalized();
+        turns[v] = std::acos(std::clamp(in.dot(on), -1.0, 1.0));
+    }
+
+    return turns;
+}
+
+/// The faces with every turned edge collapsed: each group of joined vertices into its sharpest outline corner, the faces left with fewer than three corners dropped.
+std::vector<std::vector<size_t>> collapsed_faces(
+    const std::vector<Point>& vertices,
+    const std::vector<std::vector<size_t>>& faces,
+    const std::vector<std::pair<size_t, size_t>>& edges
+) {
+
+    std::vector<size_t> parent(vertices.size());
+    for (size_t v = 0; v < vertices.size(); v++)
+        parent[v] = v;
+
+    // the groups: a vertex's root is the corner where the outline turns most, else the lower index
+    const std::vector<double> turns = boundary_turns(vertices, faces);
+    for (const std::pair<size_t, size_t>& edge : edges) {
+        size_t a = edge.first;
+        while (parent[a] != a)
+            a = parent[a];
+        size_t b = edge.second;
+        while (parent[b] != b)
+            b = parent[b];
+        if (a == b)
+            continue;
+        const bool keep_a = turns[a] > turns[b] || (turns[a] == turns[b] && a < b);
+        parent[keep_a ? b : a] = keep_a ? a : b;
+    }
+
+    // every face through the roots, its repeated corners once
+    std::vector<std::vector<size_t>> kept;
+    for (const std::vector<size_t>& loop : faces) {
+        std::vector<size_t> corners;
+        for (const size_t v : loop) {
+            size_t root = v;
+            while (parent[root] != root)
+                root = parent[root];
+            if (std::find(corners.begin(), corners.end(), root) == corners.end())
+                corners.push_back(root);
+        }
+        if (corners.size() >= 3)
+            kept.push_back(corners);
+    }
+
+    return kept;
+}
+
 } // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -779,7 +928,7 @@ std::vector<std::shared_ptr<wood_session::NodeBlockElement>> ngon_solids(
     const std::pair<std::vector<Point>, std::vector<std::vector<size_t>>> vf =
         mesh.to_vertices_and_faces();
     const std::vector<Point>& vertices = vf.first;
-    const std::vector<std::vector<size_t>>& faces = vf.second;
+    std::vector<std::vector<size_t>> faces = vf.second;
     const std::vector<size_t> keys = mesh.vertices();
     if (vertices.empty() || faces.empty())
         return {};
@@ -792,36 +941,20 @@ std::vector<std::shared_ptr<wood_session::NodeBlockElement>> ngon_solids(
         );
     }
 
+    // intrados and extrados corners; where the planarization turns a wall over, a sliver cell's short edges, they collapse into
+    // one corner and the corners are made again, so no block has a twisted side
+    std::vector<Point> offset_pts =
+        compute_offsets(vertices, normals, faces, thickness, planar_sides, facet_shift);
+    for (int pass = 0; pass < COLLAPSE_PASSES; pass++) {
+        const std::vector<std::pair<size_t, size_t>> turned = turned_edges(vertices, faces, offset_pts);
+        if (turned.empty())
+            break;
+
+        faces = collapsed_faces(vertices, faces, turned);
+        offset_pts = compute_offsets(vertices, normals, faces, thickness, planar_sides, facet_shift);
+    }
+
     const size_t v_cnt = vertices.size();
-    std::vector<Point> offset_pts(2 * v_cnt);
-    for (size_t i = 0; i < v_cnt; i++) {
-        const Vector tangent_shift = facet_shift - normals[i] * facet_shift.dot(normals[i]);
-        offset_pts[i] = vertices[i] - normals[i] * (0.5 * thickness) - tangent_shift * 0.5;
-        offset_pts[v_cnt + i] =
-            vertices[i] + normals[i] * (0.5 * thickness) + tangent_shift * 0.5;
-    }
-
-    // Collect every undirected mesh edge as a 4-vertex side quad between intrados and extrados.
-    std::set<std::pair<size_t, size_t>> seen_edges;
-    std::vector<std::vector<size_t>> side_quads;
-    for (const std::vector<size_t>& loop : faces) {
-        for (size_t k = 0; k < loop.size(); k++) {
-            const size_t a = loop[k];
-            const size_t b = loop[(k + 1) % loop.size()];
-            const std::pair<size_t, size_t> edge = a < b ? std::make_pair(a, b) : std::make_pair(b, a);
-            if (seen_edges.insert(edge).second)
-                side_quads.push_back({edge.first, edge.second, v_cnt + edge.second, v_cnt + edge.first});
-        }
-    }
-
-    if (planar_sides && !side_quads.empty()) {
-        std::vector<Vector> sheet_normals(2 * v_cnt);
-        for (size_t i = 0; i < v_cnt; i++) {
-            sheet_normals[i] = normals[i];
-            sheet_normals[v_cnt + i] = normals[i];
-        }
-        offset_pts = planarized_impl(offset_pts, side_quads, 1e-8, {}, sheet_normals);
-    }
 
     std::vector<std::shared_ptr<wood_session::NodeBlockElement>> blocks;
     std::vector<Point> metric_pts;
